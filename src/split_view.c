@@ -69,10 +69,10 @@ ZMK_EVENT_IMPL(split_view_state);
 #define SEP2_Y 45
 
 /* 电量左边的小 L/R 标记，以及数字本身的 x */
-#define TAG_SELF_X 2
-#define BATT_SELF_X 12
-#define TAG_OTHER_X 60
-#define BATT_OTHER_X 70
+#define TAG_SELF_X 0
+#define BATT_SELF_X 10
+#define TAG_OTHER_X 64
+#define BATT_OTHER_X 74
 
 #define LAYER_X 4
 #define DYN_X 4
