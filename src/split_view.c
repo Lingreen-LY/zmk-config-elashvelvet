@@ -1,24 +1,18 @@
 /*
- * split_view - Velvet46 双屏自定义状态屏
+ * split_view - Velvet46 双屏
  *
- * 中央（右半，CONFIG_ZMK_SPLIT_ROLE_CENTRAL=y）：
- *   - 右屏整块是"终端"：3 行 x 15 字符，内容由电脑通过 raw HID 推过来
- *   - 层 / 修饰键 / 电量 / host 连接方式 都从这里产生，并通过
- *     ZMK_SPLIT_RELAY_EVENT 推给左半
+ * 分工（按数据在哪一边决定）：
+ *   central（右半）  = 状态屏：L/R 电量、host 连接方式、层号、修饰键、split 链路
+ *   peripheral（左半）= 3 行终端：只显示电脑推来的文字
  *
- * 外围（左半）：
- *   - 上 2/3：两个电量（L/R 标记，充电时显示 CHG）、host 连接方式、
- *     层号 + 修饰键（链路断了改成 NO LINK）
- *   - 下 1/3：一行动态文字
+ * 数据流：
+ *   host --raw HID--> central --relay(svt)--> peripheral 3 行
+ *   peripheral --relay(svp：充电位 + 2s 心跳)--> central
  *
- * 刷新策略：
- *   - 所有 label 只在文本真正变化时才 set_text —— LVGL 的 set_text 会无条件
- *     invalidate，哪怕字符串一模一样，所以“没变也重画”必须在调用侧挡掉。
- *   - 左屏用 2s 轮询兜底：链路超时、插拔 USB 都能自己翻过来，不依赖事件。
- *
- * 重要：ZMK 在 peripheral 上不编译 keymap/hid/层事件那套代码
- * （app/CMakeLists.txt 里整块都在 `if ((NOT ZMK_SPLIT) OR ZMK_SPLIT_ROLE_CENTRAL)` 内），
- * 所以本文件里所有 zmk_keymap_* / zmk_hid_* / endpoint / layer 事件都只能在中央侧引用。
+ * 为什么反过来：
+ *   layer/mods/endpoint/自己的电量/raw HID 全在 central，本地画零延迟；
+ *   peripheral 没有 keymap/hid/endpoint，唯一要显示的就是 host 文字，
+ *   relay 一次就够，不需要再为“显示对面的状态”维护心跳/超时/轮询。
  *
  * SPDX-License-Identifier: MIT
  */
@@ -34,18 +28,19 @@ LOG_MODULE_REGISTER(split_view, CONFIG_ZMK_LOG_LEVEL);
 #include <zmk/display.h>
 #include <zmk/display/status_screen.h>
 #include <zmk/event_manager.h>
-#include <zmk/battery.h>
-#include <zmk/events/battery_state_changed.h>
 
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-#include <zmk/hid.h>
-#include <zmk/keymap.h>
-#include <zmk/keys.h>
-#include <dt-bindings/zmk/modifiers.h>
+#include <zmk/battery.h>
+#include <zmk/events/battery_state_changed.h>
 #include <zmk/endpoints.h>
 #include <zmk/events/endpoint_changed.h>
 #include <zmk/events/layer_state_changed.h>
 #include <zmk/events/modifiers_state_changed.h>
+#include <zmk/hid.h>
+#include <zmk/keymap.h>
+#include <zmk/keys.h>
+#include <zmk/usb.h>
+#include <dt-bindings/zmk/modifiers.h>
 #endif
 
 #if defined(CONFIG_SOC_SERIES_NRF52X)
@@ -56,46 +51,49 @@ LOG_MODULE_REGISTER(split_view, CONFIG_ZMK_LOG_LEVEL);
 #include <zmk/split/central.h>
 #endif
 
-#include "split_view_event.h"
-
-#if IS_ENABLED(CONFIG_RAW_HID)
+#if IS_ENABLED(CONFIG_RAW_HID) && IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 #include <raw_hid/events.h>
 #endif
 
-ZMK_EVENT_IMPL(split_view_state);
+#include "split_view_event.h"
+
+ZMK_EVENT_IMPL(split_view_text);
+ZMK_EVENT_IMPL(split_view_periph);
+
+/* ---------------- relay 宏（方向按角色） ---------------- */
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+/* 文字：central -> peripheral */
+ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(split_view_text, svt, )
+/* 充电位 + 心跳：peripheral -> central */
+ZMK_RELAY_EVENT_HANDLE(split_view_periph, svp, )
+#else
+ZMK_RELAY_EVENT_HANDLE(split_view_text, svt, )
+ZMK_RELAY_EVENT_PERIPHERAL_TO_CENTRAL(split_view_periph, svp, )
+#endif
+#endif /* CONFIG_ZMK_SPLIT_RELAY_EVENT */
 
 /* ---------------- 布局常量（160 x 68） ---------------- */
 #define SEP1_Y 25
 #define SEP2_Y 45
 
-/* 电量左边的小 L/R 标记，以及数字本身的 x */
-#define TAG_SELF_X 0
-#define BATT_SELF_X 10
-#define TAG_OTHER_X 64
-#define BATT_OTHER_X 74
+/* 状态屏上两个电量：L = 左半(peripheral)，R = 右半(central 自己) */
+#define TAG_L_X 0
+#define BATT_L_X 10
+#define TAG_R_X 64
+#define BATT_R_X 74
 
 #define LAYER_X 4
 #define DYN_X 4
 
-/* 右屏 3 行的 y 坐标（Montserrat 18，行距 22） */
+/* 3 行终端的 y 坐标（Montserrat 18，行距 22） */
 #define LINE_Y0 2
 #define LINE_DY 22
 
-/* 左屏多久没收到 relay 就认为链路断了 */
+/* 多久没收到 peripheral 的心跳就认为它掉了 */
 #define LINK_TIMEOUT_MS 10000
-/* 左屏兜底轮询：链路超时、USB 插拔都靠它 */
+/* 兜底轮询周期：central 用来刷新链路/充电，peripheral 用来发心跳 */
 #define POLL_PERIOD_MS 2000
-
-/* ---------------- 状态 ---------------- */
-static struct split_view_state g_state;
-static uint8_t self_batt;
-static bool have_self_batt;
-static bool self_charging;
-
-#if !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-static int64_t last_relay_ms;
-static bool have_relay;
-#endif
 
 K_MUTEX_DEFINE(sv_lock);
 
@@ -106,8 +104,7 @@ static inline void st_unlock(void) { k_mutex_unlock(&sv_lock); }
 
 /*
  * 只有文本真的变了才碰 LVGL。
- * lv_label_set_text() 内部第一件事就是 lv_obj_invalidate()，不做比较；
- * 这里先比一次，心跳/重复文本就不会把整屏标脏。
+ * lv_label_set_text() 内部第一件事就是 lv_obj_invalidate()，不做比较。
  */
 static void label_set(lv_obj_t *l, const char *s) {
     const char *cur = lv_label_get_text(l);
@@ -117,12 +114,7 @@ static void label_set(lv_obj_t *l, const char *s) {
     }
 }
 
-/*
- * 有没有 USB 供电。
- * 这里直接读 nRF 的 VBUS 检测位，不需要 USB 协议栈 —— peripheral 上也能用。
- * （nice_nano 的电池电压量的是 VDDH，插 USB 时会被顶到 ~4.7V，百分比会假 100，
- *   所以左半必须知道“现在插着电”，否则只能显示那个假数字。）
- */
+/* VBUS 检测位：不需要 USB 协议栈，两边都能读 */
 static bool sv_vbus_present(void) {
 #if defined(CONFIG_SOC_SERIES_NRF52X)
     return nrf_power_usbregstatus_vbusdet_get(NRF_POWER);
@@ -131,21 +123,24 @@ static bool sv_vbus_present(void) {
 #endif
 }
 
-/* ---------------- LVGL 对象 ---------------- */
-static lv_obj_t *scr;
-
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-static lv_obj_t *l_lines[SV_ROWS];
+static bool sv_usb_powered(void) {
+#if IS_ENABLED(CONFIG_ZMK_USB)
+    return zmk_usb_is_powered();
 #else
-static lv_obj_t *l_tag_self;
-static lv_obj_t *l_tag_other;
-static lv_obj_t *l_batt_self;
-static lv_obj_t *l_batt_other;
-static lv_obj_t *l_conn;
-static lv_obj_t *l_layer;
-static lv_obj_t *l_smart;
-static lv_obj_t *l_dyn;
+    return false;
 #endif
+}
+#endif
+
+static bool sv_charging_now(void) {
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+    /* 寄存器先读，USB 栈兜底；两个都失效才认为没插电 */
+    return sv_vbus_present() || sv_usb_powered();
+#else
+    return sv_vbus_present();
+#endif
+}
 
 static void add_separator(lv_obj_t *parent, int y) {
     lv_obj_t *o = lv_obj_create(parent);
@@ -164,7 +159,44 @@ static lv_obj_t *add_label(lv_obj_t *parent, const lv_font_t *font, int x, int y
     return l;
 }
 
-/* ---------------- 修饰键文字 ---------------- */
+/* ---------------- 状态（两边各一份，按角色编译） ---------------- */
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+
+struct central_state {
+    uint8_t layer;
+    uint8_t mods;
+    uint8_t self_batt;
+    bool have_self_batt;
+    bool self_charging;
+    uint8_t periph_batt;
+    bool periph_batt_valid;
+    bool periph_charging;
+    int64_t last_periph_ms;
+    char conn[8];
+    char lines[SV_ROWS][SV_COLS + 1];
+    char short_line[SV_SHORT + 1];
+};
+
+static struct central_state g;
+
+static lv_obj_t *l_tag_l;
+static lv_obj_t *l_tag_r;
+static lv_obj_t *l_batt_l;
+static lv_obj_t *l_batt_r;
+static lv_obj_t *l_conn;
+static lv_obj_t *l_layer;
+static lv_obj_t *l_smart;
+static lv_obj_t *l_dyn;
+
+#else /* peripheral */
+
+static char p_lines[SV_ROWS][SV_COLS + 1];
+static lv_obj_t *l_lines[SV_ROWS];
+
+#endif
+
+/* ---------------- 修饰键文字（central） ---------------- */
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 static void mods_text(uint8_t bits, char *out, size_t n) {
     static const struct {
         uint8_t bit;
@@ -188,19 +220,6 @@ static void mods_text(uint8_t bits, char *out, size_t n) {
     }
 }
 
-static void copy_text(char *dst, size_t dstsz, const uint8_t *src, size_t n) {
-    n = MIN(n, dstsz - 1);
-    for (size_t i = 0; i < n; i++) {
-        uint8_t c = src[i];
-        dst[i] = (c >= 0x20 && c < 0x7f) ? (char)c : ' ';
-    }
-    dst[n] = '\0';
-    for (int i = (int)n - 1; i >= 0 && dst[i] == ' '; i--) {
-        dst[i] = '\0';
-    }
-}
-
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 static uint8_t mods_to_bits(zmk_mod_flags_t m) {
     uint8_t out = 0;
     if (m & (MOD_LCTL | MOD_RCTL)) {
@@ -218,10 +237,10 @@ static uint8_t mods_to_bits(zmk_mod_flags_t m) {
     return out;
 }
 
-/* 当前 host 连接方式：USB / BT0..BT4 / --（没连主机） */
+/* host 连接方式：USB / BT0..BT4 / -- */
 static void sv_update_conn(void) {
     struct zmk_endpoint_instance ep = zmk_endpoint_get_selected();
-    char tmp[sizeof(g_state.conn)];
+    char tmp[sizeof(g.conn)];
 
     switch (ep.transport) {
     case ZMK_TRANSPORT_USB:
@@ -236,58 +255,84 @@ static void sv_update_conn(void) {
     }
 
     st_lock();
-    memcpy(g_state.conn, tmp, sizeof(tmp));
+    memcpy(g.conn, tmp, sizeof(tmp));
     st_unlock();
+}
+
+static void copy_text(char *dst, size_t dstsz, const uint8_t *src, size_t n) {
+    n = MIN(n, dstsz - 1);
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = src[i];
+        dst[i] = (c >= 0x20 && c < 0x7f) ? (char)c : ' ';
+    }
+    dst[n] = '\0';
+    for (int i = (int)n - 1; i >= 0 && dst[i] == ' '; i--) {
+        dst[i] = '\0';
+    }
 }
 #endif /* CONFIG_ZMK_SPLIT_ROLE_CENTRAL */
 
 /* ---------------- 渲染 ---------------- */
-static void sv_render(void) {
-    struct split_view_state st;
-
-    st_lock();
-    st = g_state;
-    st_unlock();
-
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-    for (int i = 0; i < SV_ROWS; i++) {
-        label_set(l_lines[i], st.lines[i]);
-    }
-#else
+
+static void sv_render(void) {
+    struct central_state c;
     char buf[16];
 
-    if (self_charging) {
+    st_lock();
+    c = g;
+    st_unlock();
+
+    bool online = c.last_periph_ms != 0 &&
+                  (k_uptime_get() - c.last_periph_ms) < LINK_TIMEOUT_MS;
+
+    if (!online) {
+        strcpy(buf, "--");
+    } else if (c.periph_charging) {
         strcpy(buf, "CHG");
-    } else if (have_self_batt) {
-        snprintf(buf, sizeof(buf), "%u", self_batt);
+    } else if (c.periph_batt_valid) {
+        snprintf(buf, sizeof(buf), "%u", c.periph_batt);
     } else {
         strcpy(buf, "--");
     }
-    label_set(l_batt_self, buf);
+    label_set(l_batt_l, buf);
 
-    if (st.charging_central) {
-        label_set(l_batt_other, "CHG");
-    } else if (st.batt_valid) {
-        snprintf(buf, sizeof(buf), "%u", st.batt_central);
-        label_set(l_batt_other, buf);
+    if (c.self_charging) {
+        strcpy(buf, "CHG");
+    } else if (c.have_self_batt) {
+        snprintf(buf, sizeof(buf), "%u", c.self_batt);
     } else {
-        label_set(l_batt_other, "--");
+        strcpy(buf, "--");
     }
+    label_set(l_batt_r, buf);
 
-    label_set(l_conn, st.conn[0] != '\0' ? st.conn : "--");
+    label_set(l_conn, c.conn[0] != '\0' ? c.conn : "--");
 
-    snprintf(buf, sizeof(buf), "L%u", st.layer);
+    snprintf(buf, sizeof(buf), "L%u", c.layer);
     label_set(l_layer, buf);
 
     char m[24];
-    mods_text(st.mods, m, sizeof(m));
+    mods_text(c.mods, m, sizeof(m));
+    label_set(l_smart, m);
 
-    bool linked = have_relay && (k_uptime_get() - last_relay_ms) < LINK_TIMEOUT_MS;
-    label_set(l_smart, (have_relay && !linked) ? "NO LINK" : m);
-
-    label_set(l_dyn, st.short_line);
-#endif
+    label_set(l_dyn, online ? c.short_line : "NO LINK");
 }
+
+#else /* peripheral */
+
+static void sv_render(void) {
+    char lines[SV_ROWS][SV_COLS + 1];
+
+    st_lock();
+    memcpy(lines, p_lines, sizeof(lines));
+    st_unlock();
+
+    for (int i = 0; i < SV_ROWS; i++) {
+        label_set(l_lines[i], lines[i]);
+    }
+}
+
+#endif /* CONFIG_ZMK_SPLIT_ROLE_CENTRAL */
 
 static void sv_work_cb(struct k_work *work) { sv_render(); }
 K_WORK_DEFINE(sv_work, sv_work_cb);
@@ -298,160 +343,112 @@ static void sv_schedule(void) {
     }
 }
 
-/* ---------------- 中央：把状态推给左半 ---------------- */
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT) && IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-ZMK_RELAY_EVENT_CENTRAL_TO_PERIPHERAL(split_view_state, sv, )
+/* ================================================================== */
+/* 中央（右半）：状态屏 + 收 host 文字并转发给左半                      */
+/* ================================================================== */
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 
-static void sv_relay_cb(struct k_work *work) {
-    struct split_view_state st;
-    struct k_work_delayable *dwork = CONTAINER_OF(work, struct k_work_delayable, work);
+/* 文字 relay：120ms 去抖，一次把 3 行发过去 */
+static void sv_text_relay_cb(struct k_work *work) {
+    struct split_view_text ev;
 
     st_lock();
-    st = g_state;
+    memcpy(ev.lines, g.lines, sizeof(ev.lines));
     st_unlock();
 
-    raise_split_view_state(st);
+    raise_split_view_text(ev);
+}
+K_WORK_DELAYABLE_DEFINE(sv_text_relay, sv_text_relay_cb);
 
-    /* 心跳：没新内容也每 3 秒同步一次，左半靠它判断链路 */
-    k_work_reschedule(dwork, K_SECONDS(3));
+/* --- 自己的电量 / USB --- */
+static int sv_self_batt_cb(const zmk_event_t *eh) {
+    const struct zmk_battery_state_changed *ev = as_zmk_battery_state_changed(eh);
+    uint8_t soc = (ev != NULL) ? ev->state_of_charge : zmk_battery_state_of_charge();
+
+    /* 插着 USB 时 VDDH 被顶到 ~4.7V，百分比是假的（永远 100） */
+    if (sv_charging_now()) {
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+
+    st_lock();
+    g.self_batt = soc;
+    g.have_self_batt = true;
+    st_unlock();
+
+    sv_schedule();
+    return ZMK_EV_EVENT_BUBBLE;
 }
 
-K_WORK_DELAYABLE_DEFINE(sv_relay, sv_relay_cb);
+ZMK_LISTENER(sv_self_batt, sv_self_batt_cb);
+ZMK_SUBSCRIPTION(sv_self_batt, zmk_battery_state_changed);
 
-static void sv_relay_soon(void) { k_work_reschedule(&sv_relay, K_MSEC(120)); }
-static void sv_relay_start(void) { k_work_reschedule(&sv_relay, K_NO_WAIT); }
-#endif
-
-/* ---------------- 外围：接收 relay ---------------- */
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT) && !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-ZMK_RELAY_EVENT_HANDLE(split_view_state, sv, )
-
-static int sv_relay_in_cb(const zmk_event_t *eh) {
-    const struct split_view_state *ev = as_split_view_state(eh);
+/* --- 左半的电量（central 通过 BAS 拿） --- */
+static int sv_periph_batt_cb(const zmk_event_t *eh) {
+    const struct zmk_peripheral_battery_state_changed *ev =
+        as_zmk_peripheral_battery_state_changed(eh);
 
     if (ev == NULL) {
         return ZMK_EV_EVENT_BUBBLE;
     }
 
     st_lock();
-    g_state = *ev;
-    last_relay_ms = k_uptime_get();
-    have_relay = true;
+    if (ev->state_of_charge == 0) {
+        g.periph_batt_valid = false;
+        /* BAS 断开事件：立刻按离线处理，不用等心跳超时 */
+        g.last_periph_ms = 0;
+    } else if (!g.periph_charging) {
+        /* 左半充电时 BAS 也是假 100，丢掉，等它拔线后的新采样 */
+        g.periph_batt = ev->state_of_charge;
+        g.periph_batt_valid = true;
+    }
     st_unlock();
 
     sv_schedule();
     return ZMK_EV_EVENT_BUBBLE;
 }
 
-ZMK_LISTENER(sv_relay_in, sv_relay_in_cb);
-ZMK_SUBSCRIPTION(sv_relay_in, split_view_state);
-#endif
+ZMK_LISTENER(sv_periph_batt, sv_periph_batt_cb);
+ZMK_SUBSCRIPTION(sv_periph_batt, zmk_peripheral_battery_state_changed);
 
-/* ---------------- 电脑推过来的文本（raw HID，只有中央有） ---------------- */
-#if IS_ENABLED(CONFIG_RAW_HID)
-static void sv_apply_hid(const uint8_t *d, uint8_t len) {
-    uint8_t cmd = d[0];
+/* --- 左半的充电位 + 心跳 --- */
+static int sv_periph_cb(const zmk_event_t *eh) {
+    const struct split_view_periph *ev = as_split_view_periph(eh);
+    bool was_online;
 
-    st_lock();
-    switch (cmd) {
-    case 0x01: /* 整屏：3 行 x 15 字符 */
-        for (int r = 0; r < SV_ROWS; r++) {
-            size_t off = 1 + (size_t)r * SV_COLS;
-            if (off < len) {
-                copy_text(g_state.lines[r], SV_COLS + 1, d + off,
-                          MIN((size_t)(len - off), (size_t)SV_COLS));
-            } else {
-                g_state.lines[r][0] = '\0';
-            }
-        }
-        break;
-    case 0x02: { /* 单行：(cmd, row, 15 字节) */
-        if (len < 3) {
-            break;
-        }
-        uint8_t row = d[1];
-        if (row >= SV_ROWS) {
-            break;
-        }
-        copy_text(g_state.lines[row], SV_COLS + 1, d + 2,
-                  MIN((size_t)(len - 2), (size_t)SV_COLS));
-        break;
-    }
-    case 0x03: /* 左半底部那一行 */
-        copy_text(g_state.short_line, SV_SHORT + 1, d + 1,
-                  MIN((size_t)(len - 1), (size_t)SV_SHORT));
-        break;
-    default:
-        break;
-    }
-    st_unlock();
-}
-
-static int sv_raw_hid_cb(const zmk_event_t *eh) {
-    struct raw_hid_received_event *ev = as_raw_hid_received_event(eh);
-
-    if (ev == NULL || ev->data == NULL || ev->length < 2) {
+    if (ev == NULL) {
         return ZMK_EV_EVENT_BUBBLE;
     }
 
-    sv_apply_hid(ev->data, ev->length);
-    sv_schedule();
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) && IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
-    sv_relay_soon();
-#endif
-    return ZMK_EV_EVENT_BUBBLE;
-}
+    st_lock();
+    was_online = (g.last_periph_ms != 0) &&
+                 (k_uptime_get() - g.last_periph_ms) < LINK_TIMEOUT_MS;
+    g.last_periph_ms = k_uptime_get();
+    g.periph_charging = ev->charging;
+    if (!was_online && ev->charging) {
+        /* 刚上线就在充电：之前 BAS 拿到的 100 是假值，丢掉 */
+        g.periph_batt_valid = false;
+    }
+    st_unlock();
 
-ZMK_LISTENER(sv_raw_hid, sv_raw_hid_cb);
-ZMK_SUBSCRIPTION(sv_raw_hid, raw_hid_received_event);
-#endif /* CONFIG_RAW_HID */
-
-/* ---------------- 电量（两边都有） ---------------- */
-static int sv_battery_cb(const zmk_event_t *eh) {
-    const struct zmk_battery_state_changed *ev = as_zmk_battery_state_changed(eh);
-    uint8_t soc = (ev != NULL) ? ev->state_of_charge : zmk_battery_state_of_charge();
-
-    /*
-     * 插着 USB 时 VDDH 被顶到 ~4.7V，这个百分比是假的（永远是 100）。
-     * 所以充电期间的采样直接丢掉，保留充电前的最后一个可信值；
-     * 充电状态本身用 CHG 表示。
-     */
-    if (sv_vbus_present()) {
-        return ZMK_EV_EVENT_BUBBLE;
+    /* 左半刚连上（或重连）：把当前 3 行补发一次，免得它停在 waiting */
+    if (!was_online) {
+        k_work_reschedule(&sv_text_relay, K_NO_WAIT);
     }
 
-    self_batt = soc;
-    have_self_batt = true;
-
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-    st_lock();
-    g_state.batt_central = self_batt;
-    g_state.batt_valid = 1;
-    st_unlock();
-#endif
-
     sv_schedule();
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) && IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
-    sv_relay_soon();
-#endif
     return ZMK_EV_EVENT_BUBBLE;
 }
 
-ZMK_LISTENER(sv_battery, sv_battery_cb);
-ZMK_SUBSCRIPTION(sv_battery, zmk_battery_state_changed);
+ZMK_LISTENER(sv_periph, sv_periph_cb);
+ZMK_SUBSCRIPTION(sv_periph, split_view_periph);
 
-/* ---------------- 中央专有：层 / 修饰键 / host 连接方式 ---------------- */
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-
+/* --- 层 / 修饰键 / host 连接方式（全部本地） --- */
 static int sv_layer_cb(const zmk_event_t *eh) {
     st_lock();
-    g_state.layer = (uint8_t)zmk_keymap_highest_layer_active();
+    g.layer = (uint8_t)zmk_keymap_highest_layer_active();
     st_unlock();
 
     sv_schedule();
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
-    sv_relay_soon();
-#endif
     return ZMK_EV_EVENT_BUBBLE;
 }
 
@@ -460,13 +457,10 @@ ZMK_SUBSCRIPTION(sv_layer, zmk_layer_state_changed);
 
 static int sv_mods_cb(const zmk_event_t *eh) {
     st_lock();
-    g_state.mods = mods_to_bits(zmk_hid_get_explicit_mods());
+    g.mods = mods_to_bits(zmk_hid_get_explicit_mods());
     st_unlock();
 
     sv_schedule();
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
-    sv_relay_soon();
-#endif
     return ZMK_EV_EVENT_BUBBLE;
 }
 
@@ -476,63 +470,97 @@ ZMK_SUBSCRIPTION(sv_mods, zmk_modifiers_state_changed);
 static int sv_endpoint_cb(const zmk_event_t *eh) {
     sv_update_conn();
     sv_schedule();
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
-    sv_relay_soon();
-#endif
     return ZMK_EV_EVENT_BUBBLE;
 }
 
 ZMK_LISTENER(sv_endpoint, sv_endpoint_cb);
 ZMK_SUBSCRIPTION(sv_endpoint, zmk_endpoint_changed);
 
-#endif /* CONFIG_ZMK_SPLIT_ROLE_CENTRAL */
+/* --- 电脑推来的文本 --- */
+#if IS_ENABLED(CONFIG_RAW_HID)
+static int sv_raw_hid_cb(const zmk_event_t *eh) {
+    struct raw_hid_received_event *ev = as_raw_hid_received_event(eh);
+    uint8_t cmd;
 
-/* ---------------- 兜底轮询：USB / 链路超时 ---------------- */
-static void sv_poll_cb(struct k_work *work) {
-    struct k_work_delayable *dwork = CONTAINER_OF(work, struct k_work_delayable, work);
-    bool chg = sv_vbus_present();
-
-    if (chg != self_charging) {
-        self_charging = chg;
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-        st_lock();
-        g_state.charging_central = chg;
-        st_unlock();
-        sv_schedule();
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
-        sv_relay_soon();
-#endif
-#else
-        sv_schedule();
-#endif
+    if (ev == NULL || ev->data == NULL || ev->length < 2) {
+        return ZMK_EV_EVENT_BUBBLE;
     }
 
-#if !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-    /* peripheral 没有 USB 事件：每 2s 让 render 重算一次链路状态 */
-    sv_schedule();
-#endif
+    cmd = ev->data[0];
 
+    st_lock();
+    switch (cmd) {
+    case 0x01: /* 整屏：3 行 x 15 字符 */
+        for (int r = 0; r < SV_ROWS; r++) {
+            size_t off = 1 + (size_t)r * SV_COLS;
+            if (off < ev->length) {
+                copy_text(g.lines[r], SV_COLS + 1, ev->data + off,
+                          MIN((size_t)(ev->length - off), (size_t)SV_COLS));
+            } else {
+                g.lines[r][0] = '\0';
+            }
+        }
+        break;
+    case 0x02: { /* 单行：(cmd, row, 15 字节) */
+        if (ev->length < 3) {
+            break;
+        }
+        uint8_t row = ev->data[1];
+        if (row >= SV_ROWS) {
+            break;
+        }
+        copy_text(g.lines[row], SV_COLS + 1, ev->data + 2,
+                  MIN((size_t)(ev->length - 2), (size_t)SV_COLS));
+        break;
+    }
+    case 0x03: /* 状态屏底部那一行（不转发，central 自己显示） */
+        copy_text(g.short_line, SV_SHORT + 1, ev->data + 1,
+                  MIN((size_t)(ev->length - 1), (size_t)SV_SHORT));
+        break;
+    default:
+        break;
+    }
+    st_unlock();
+
+    if (cmd == 0x01 || cmd == 0x02) {
+        k_work_reschedule(&sv_text_relay, K_MSEC(120));
+    } else if (cmd == 0x03) {
+        sv_schedule();
+    }
+
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(sv_raw_hid, sv_raw_hid_cb);
+ZMK_SUBSCRIPTION(sv_raw_hid, raw_hid_received_event);
+#endif /* CONFIG_RAW_HID */
+
+/* --- 2s 兜底：USB 插拔 + 左半心跳超时（超时后要重画成 NO LINK） --- */
+static void sv_poll_cb(struct k_work *work) {
+    struct k_work_delayable *dwork = CONTAINER_OF(work, struct k_work_delayable, work);
+    bool chg = sv_charging_now();
+
+    st_lock();
+    g.self_charging = chg;
+    st_unlock();
+
+    sv_schedule();
     k_work_reschedule(dwork, K_MSEC(POLL_PERIOD_MS));
 }
 
 K_WORK_DELAYABLE_DEFINE(sv_poll, sv_poll_cb);
 
-/* ---------------- 初始化 ---------------- */
+/* --- UI --- */
 static void sv_build_ui(lv_obj_t *parent) {
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-    for (int i = 0; i < SV_ROWS; i++) {
-        l_lines[i] = add_label(parent, &lv_font_montserrat_18, 4, LINE_Y0 + i * LINE_DY);
-    }
-#else
-    l_tag_self = add_label(parent, &lv_font_montserrat_10, TAG_SELF_X, 12);
-    lv_label_set_text(l_tag_self, "L");
+    l_tag_l = add_label(parent, &lv_font_montserrat_10, TAG_L_X, 12);
+    lv_label_set_text(l_tag_l, "L");
 
-    l_batt_self = add_label(parent, &lv_font_montserrat_22, BATT_SELF_X, 1);
+    l_batt_l = add_label(parent, &lv_font_montserrat_22, BATT_L_X, 1);
 
-    l_tag_other = add_label(parent, &lv_font_montserrat_10, TAG_OTHER_X, 12);
-    lv_label_set_text(l_tag_other, "R");
+    l_tag_r = add_label(parent, &lv_font_montserrat_10, TAG_R_X, 12);
+    lv_label_set_text(l_tag_r, "R");
 
-    l_batt_other = add_label(parent, &lv_font_montserrat_22, BATT_OTHER_X, 1);
+    l_batt_r = add_label(parent, &lv_font_montserrat_22, BATT_R_X, 1);
 
     l_conn = add_label(parent, &lv_font_montserrat_10, 0, 8);
     lv_obj_align(l_conn, LV_ALIGN_TOP_RIGHT, -4, 8);
@@ -547,43 +575,91 @@ static void sv_build_ui(lv_obj_t *parent) {
     add_separator(parent, SEP2_Y);
 
     l_dyn = add_label(parent, &lv_font_montserrat_14, DYN_X, 48);
-#endif
 }
 
 lv_obj_t *zmk_display_status_screen() {
-    scr = lv_obj_create(NULL);
+    lv_obj_t *scr = lv_obj_create(NULL);
     sv_build_ui(scr);
 
-    self_batt = zmk_battery_state_of_charge();
-    self_charging = sv_vbus_present();
-    /* 插着电时 VDDH 的百分比不可信，宁可先显示 CHG / -- */
-    have_self_batt = !self_charging && (self_batt > 0);
-
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     st_lock();
-    g_state.batt_central = self_batt;
-    g_state.batt_valid = have_self_batt ? 1 : 0;
-    g_state.charging_central = self_charging;
-    g_state.layer = (uint8_t)zmk_keymap_highest_layer_active();
-    strcpy(g_state.lines[0], "waiting");
-    strcpy(g_state.lines[1], "for");
-    strcpy(g_state.lines[2], "host...");
-    g_state.short_line[0] = '\0';
+    g.self_batt = zmk_battery_state_of_charge();
+    g.self_charging = sv_charging_now();
+    g.have_self_batt = !g.self_charging && (g.self_batt > 0);
+    g.layer = (uint8_t)zmk_keymap_highest_layer_active();
+    if (g.lines[0][0] == '\0') {
+        strcpy(g.lines[0], "waiting");
+        strcpy(g.lines[1], "for");
+        strcpy(g.lines[2], "host...");
+    }
+    g.short_line[0] = '\0';
     st_unlock();
 
     sv_update_conn();
-#else
-    last_relay_ms = 0;
-    have_relay = false;
-#endif
-
     sv_render();
-
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT) && IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
-    sv_relay_start();
-#endif
 
     k_work_reschedule(&sv_poll, K_MSEC(500));
 
     return scr;
 }
+
+/* ================================================================== */
+/* 外围（左半）：3 行终端 + 发充电位/心跳                              */
+/* ================================================================== */
+#else
+
+static int sv_text_cb(const zmk_event_t *eh) {
+    const struct split_view_text *ev = as_split_view_text(eh);
+
+    if (ev == NULL) {
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+
+    st_lock();
+    memcpy(p_lines, ev->lines, sizeof(p_lines));
+    st_unlock();
+
+    sv_schedule();
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(sv_text, sv_text_cb);
+ZMK_SUBSCRIPTION(sv_text, split_view_text);
+
+/* 2s 一次：充电位 + 心跳；左半没有别的状态要发 */
+static void sv_poll_cb(struct k_work *work) {
+    struct k_work_delayable *dwork = CONTAINER_OF(work, struct k_work_delayable, work);
+    struct split_view_periph ev = {.charging = sv_charging_now()};
+
+    raise_split_view_periph(ev);
+
+    k_work_reschedule(dwork, K_MSEC(POLL_PERIOD_MS));
+}
+
+K_WORK_DELAYABLE_DEFINE(sv_poll, sv_poll_cb);
+
+static void sv_build_ui(lv_obj_t *parent) {
+    for (int i = 0; i < SV_ROWS; i++) {
+        l_lines[i] = add_label(parent, &lv_font_montserrat_18, 4, LINE_Y0 + i * LINE_DY);
+    }
+}
+
+lv_obj_t *zmk_display_status_screen() {
+    lv_obj_t *scr = lv_obj_create(NULL);
+    sv_build_ui(scr);
+
+    st_lock();
+    if (p_lines[0][0] == '\0') {
+        strcpy(p_lines[0], "waiting");
+        strcpy(p_lines[1], "for");
+        strcpy(p_lines[2], "host...");
+    }
+    st_unlock();
+
+    sv_render();
+
+    k_work_reschedule(&sv_poll, K_MSEC(500));
+
+    return scr;
+}
+
+#endif /* CONFIG_ZMK_SPLIT_ROLE_CENTRAL */

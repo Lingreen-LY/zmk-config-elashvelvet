@@ -3,9 +3,9 @@
 
 键盘侧（split_view 模块）约定：
   report 64 字节（前面再带一个 report_id=0），第一个字节是命令
-    0x01 + 3x15 字符      整屏：右屏三行
-    0x02 + 行号 + 15 字符 单行：右屏第 N 行（0..2）
-    0x03 + 18 字符        左屏底部那一行
+    0x01 + 3x15 字符      整屏：左屏三行
+    0x02 + 行号 + 15 字符 单行：左屏第 N 行（0..2）
+    0x03 + 18 字符        右屏底部那一行（状态屏）
   字符串按 ASCII，长度不足补空格，超长截断。
 
 常用：
@@ -172,13 +172,13 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Velvet46 屏幕内容网关")
     p.add_argument("--list", action="store_true", help="列出 HID 设备")
     p.add_argument("--demo", action="store_true", help="循环演示内容")
-    p.add_argument("--watch", metavar="FILE", help="把文件前三行推到右屏")
-    p.add_argument("--clock", action="store_true", help="把时间推到右屏第一行")
+    p.add_argument("--watch", metavar="FILE", help="把文件前三行推到左屏")
+    p.add_argument("--clock", action="store_true", help="把时间推到左屏第一行")
     p.add_argument("--text", metavar="A|B|C", help="一次写三行，用 | 分隔")
-    p.add_argument("--line0", metavar="TEXT", help="只写右屏第 1 行")
-    p.add_argument("--line1", metavar="TEXT", help="只写右屏第 2 行")
-    p.add_argument("--line2", metavar="TEXT", help="只写右屏第 3 行")
-    p.add_argument("--short", metavar="TEXT", help="左屏底部那一行")
+    p.add_argument("--line0", metavar="TEXT", help="只写左屏第 1 行")
+    p.add_argument("--line1", metavar="TEXT", help="只写左屏第 2 行")
+    p.add_argument("--line2", metavar="TEXT", help="只写左屏第 3 行")
+    p.add_argument("--short", metavar="TEXT", help="右屏底部那一行")
     p.add_argument("--dry-run", action="store_true", help="不连键盘，只打印")
     p.add_argument("--no-report-id", action="store_true",
                    help="不发送 report_id=0 前缀（默认发送，Windows 必须）")
