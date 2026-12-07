@@ -37,9 +37,9 @@ BEHAVIOR_BLOCK = """\
             compatible = "zmk,behavior-hold-tap";
             label = "AUTO_SHIFT";
             #binding-cells = <2>;
-            tapping-term-ms = <200>;
-            quick-tap-ms = <0>;
-            flavor = "balanced";
+            tapping-term-ms = <175>;
+            require-prior-idle-ms = <100>;
+            flavor = "tap-preferred";
             bindings = <&kp>, <&kp>;
         };
 """
