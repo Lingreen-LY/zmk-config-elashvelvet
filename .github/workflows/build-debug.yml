@@ -1,0 +1,44 @@
+name: Build debug (with ELF)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-debug.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: zmkfirmware/zmk-build-arm:stable
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: West Init
+        run: west init -l config
+
+      - name: West Update
+        run: west update --fetch-opt=--filter=tree:0
+
+      - name: West Zephyr export
+        run: west zephyr-export
+
+      - name: Build right half (with ELF)
+        run: |
+          west build -s zmk/app -d build -b nice_nano//zmk -S studio-rpc-usb-uart -- \
+            -DSHIELD="velvet_right nice_view" \
+            -DZMK_CONFIG=$PWD/config \
+            -DZMK_EXTRA_MODULES=$PWD \
+            -DCONFIG_ZMK_STUDIO=y \
+            -DCONFIG_ZMK_STUDIO_LOCKING=n
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-elf
+          path: |
+            build/zephyr/zmk.elf
+            build/zephyr/zmk.uf2
+            build/zephyr/zmk.map
+            build/zephyr/.config
