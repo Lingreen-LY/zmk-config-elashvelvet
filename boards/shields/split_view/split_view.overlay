@@ -1,2 +1,10 @@
-# split_view 依赖 nice_view 提供的 SPI 总线和 zephyr,display 节点，
-# 这里不需要额外设备树内容，保留空 overlay 以便 shield 机制正常工作。
+/*
+ * split_view
+ *
+ * 依赖 nice_view 提供的 SPI 总线和 zephyr,display 节点，本身不需要额外设备树内容。
+ * 注意：overlay 会经过 C 预处理器，注释必须用 C 风格（// 或 / * * /），
+ * 不能用 #（那是预处理指令），否则 dtc 会报 "expected '/' or label reference"。
+ */
+
+/ {
+};
