@@ -1068,14 +1068,12 @@ rect.held, rect.combo.held {
 <g transform="translate(840, 252)" class="key keypos-59">
 <rect rx="6" ry="6" x="-26" y="-26" width="52" height="52" class="key"/>
 <use href="#mdi:bluetooth-off" xlink:href="#mdi:bluetooth-off" x="-9" y="-9" height="18" width="18.0" class="key tap glyph mdi:bluetooth-off"/>
-<text x="0" y="24" class="key hold">0</text>
 </g>
 <g transform="translate(896, 266)" class="key keypos-60">
 <rect rx="6" ry="6" x="-26" y="-26" width="52" height="52" class="key"/>
 <text x="0" y="0" class="key tap">
 <tspan x="0" dy="-1.2em">BT</tspan><tspan x="0" dy="1.2em">CLR</tspan><tspan x="0" dy="1.2em">ALL</tspan>
 </text>
-<text x="0" y="24" class="key hold">0</text>
 </g>
 <g class="combo combopos-0">
 <path d="M518,63 l-471,0" class="combo"/>

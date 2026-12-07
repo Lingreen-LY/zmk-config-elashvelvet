@@ -184,8 +184,8 @@ layers:
   - {t: ▽, type: trans}
   - {type: held}
   - {t: ▽, type: trans}
-  - {t: '$$mdi:bluetooth-off$$', h: '0'}
-  - {t: BT CLR ALL, h: '0'}
+  - $$mdi:bluetooth-off$$
+  - BT CLR ALL
   '3':
   - {t: ▽, type: trans}
   - {t: ▽, type: trans}
