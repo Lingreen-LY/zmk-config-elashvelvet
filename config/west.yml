@@ -14,6 +14,8 @@ manifest:
       url-base: https://github.com/infused-kim
     - name: gpeye
       url-base: https://github.com/GPeye
+    - name: zzeneg
+      url-base: https://github.com/zzeneg
   projects:
     - name: zmk
       remote: cormoran
@@ -80,4 +82,8 @@ manifest:
     # ---- third-party helpers still needed by this firmware ----
     - name: mario-peripheral-animation
       remote: gpeye
+      revision: main
+    # ---- raw HID：电脑往键盘推文本的那条通道 ----
+    - name: zmk-raw-hid
+      remote: zzeneg
       revision: main

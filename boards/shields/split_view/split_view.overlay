@@ -1,0 +1,2 @@
+# split_view 依赖 nice_view 提供的 SPI 总线和 zephyr,display 节点，
+# 这里不需要额外设备树内容，保留空 overlay 以便 shield 机制正常工作。

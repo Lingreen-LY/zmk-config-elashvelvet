@@ -1,0 +1,9 @@
+file_format: "1"
+id: split_view
+name: split_view
+type: shield
+url:
+requires:
+  - nice_view
+features:
+  - display

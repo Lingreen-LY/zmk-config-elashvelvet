@@ -1,0 +1,12 @@
+config SPLIT_VIEW
+    bool "Split view: Velvet46 dual-display status screen"
+    help
+      Replaces the built-in status screen with the split_view screen:
+
+        central (right): full 3-line text terminal fed by raw HID from the host
+        peripheral (left): two battery numbers, layer + smart line, one text line
+
+      State and text are relayed to the peripheral through
+      CONFIG_ZMK_SPLIT_RELAY_EVENT.
+
+      Enable it from config/velvet.conf with CONFIG_SPLIT_VIEW=y.

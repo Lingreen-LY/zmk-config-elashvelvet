@@ -2,10 +2,10 @@
 ---
 include:
   - board: nice_nano//zmk
-    shield: velvet_left nice_view
+    shield: velvet_left nice_view split_view
     artifact-name: velvet_left
   - board: nice_nano//zmk
-    shield: velvet_right nice_view
+    shield: velvet_right nice_view split_view raw_hid_adapter
     snippet: studio-rpc-usb-uart
     cmake-args: -DCONFIG_ZMK_STUDIO=y -DCONFIG_ZMK_STUDIO_LOCKING=n
     artifact-name: velvet_right
