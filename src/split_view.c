@@ -30,6 +30,9 @@ LOG_MODULE_REGISTER(split_view, CONFIG_ZMK_LOG_LEVEL);
 #include <zmk/event_manager.h>
 
 #if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+#include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/sensor.h>
 #include <zmk/battery.h>
 #include <zmk/events/battery_state_changed.h>
 #include <zmk/endpoints.h>
@@ -141,6 +144,40 @@ static bool sv_charging_now(void) {
     return sv_vbus_present();
 #endif
 }
+
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+/*
+ * 直接读一次电池传感器。
+ * 为什么需要：battery.c 只在“值变了”时发事件；右半插着 USB 刷机时
+ * 充电采样被我们丢掉，拔线后如果值没变（比如满电 100）就永远等不到事件，
+ * R 会一直显示 --。拔线时主动读一次，拿到拔线后的真实 VDDH。
+ */
+#if DT_HAS_CHOSEN(zmk_battery)
+static const struct device *const sv_batt_dev = DEVICE_DT_GET(DT_CHOSEN(zmk_battery));
+
+static bool sv_read_self_batt(uint8_t *out) {
+    struct sensor_value v;
+
+    if (!device_is_ready(sv_batt_dev)) {
+        return false;
+    }
+    if (sensor_sample_fetch(sv_batt_dev) != 0) {
+        return false;
+    }
+    if (sensor_channel_get(sv_batt_dev, SENSOR_CHAN_GAUGE_STATE_OF_CHARGE, &v) != 0) {
+        return false;
+    }
+    if (v.val1 < 0) {
+        return false;
+    }
+
+    *out = (uint8_t)MIN(v.val1, 100);
+    return true;
+}
+#else
+static bool sv_read_self_batt(uint8_t *out) { return false; }
+#endif
+#endif /* CONFIG_ZMK_SPLIT_ROLE_CENTRAL */
 
 static void add_separator(lv_obj_t *parent, int y) {
     lv_obj_t *o = lv_obj_create(parent);
@@ -539,10 +576,25 @@ ZMK_SUBSCRIPTION(sv_raw_hid, raw_hid_received_event);
 static void sv_poll_cb(struct k_work *work) {
     struct k_work_delayable *dwork = CONTAINER_OF(work, struct k_work_delayable, work);
     bool chg = sv_charging_now();
+    bool need_read;
+    bool was_charging;
 
     st_lock();
+    was_charging = g.self_charging;
     g.self_charging = chg;
+    /* 刚拔线，或者一直没拿到有效电量：直接读一次传感器 */
+    need_read = !chg && (was_charging || !g.have_self_batt);
     st_unlock();
+
+    if (need_read) {
+        uint8_t soc;
+        if (sv_read_self_batt(&soc)) {
+            st_lock();
+            g.self_batt = soc;
+            g.have_self_batt = true;
+            st_unlock();
+        }
+    }
 
     sv_schedule();
     k_work_reschedule(dwork, K_MSEC(POLL_PERIOD_MS));
@@ -581,10 +633,20 @@ lv_obj_t *zmk_display_status_screen() {
     lv_obj_t *scr = lv_obj_create(NULL);
     sv_build_ui(scr);
 
+    uint8_t init_soc = zmk_battery_state_of_charge();
+    bool init_chg = sv_charging_now();
+
+    if (!init_chg && init_soc == 0) {
+        uint8_t soc;
+        if (sv_read_self_batt(&soc)) {
+            init_soc = soc;
+        }
+    }
+
     st_lock();
-    g.self_batt = zmk_battery_state_of_charge();
-    g.self_charging = sv_charging_now();
-    g.have_self_batt = !g.self_charging && (g.self_batt > 0);
+    g.self_batt = init_soc;
+    g.self_charging = init_chg;
+    g.have_self_batt = !init_chg && (init_soc > 0);
     g.layer = (uint8_t)zmk_keymap_highest_layer_active();
     if (g.lines[0][0] == '\0') {
         strcpy(g.lines[0], "waiting");
