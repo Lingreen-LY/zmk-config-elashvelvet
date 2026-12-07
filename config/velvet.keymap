@@ -84,11 +84,11 @@
 
         BASE {
             bindings = <
-&kp ESC    &as LS(N1) N1     &as LS(N2) N2    &as LS(N3) N3        &as LS(N4) N4  &as LS(N5) N5                &as LS(NUMBER_6) NUMBER_6  &as LS(N7) N7  &as LS(N8) N8      &as LS(N9) N9      &as LS(N0) N0     &kp BACKSPACE
-&kp TAB    &as LS(Q) Q      &as LS(W) W     &as LS(E) E         &as LS(R) R   &as LS(T) T      &mkp RCLK  &as LS(Y) Y         &as LS(U) U   &as LS(I) I       &as LS(O) O       &as LS(P) P      &as LS(BSLH) BSLH
-&kp CAPS   &as LS(A) A      &as LS(S) S     &as LS(D) D         &as LS(F) F   &as LS(G) G      &mkp MCLK  &as LS(H) H         &as LS(J) J   &as LS(K) K       &as LS(L) L       &as LS(SEMI) SEMI   &as LS(APOS) APOS
-&kp LSHFT  &as LS(Z) Z      &as LS(X) X     &as LS(C) C         &as LS(V) V   &as LS(B) B      &mkp LCLK  &as LS(N) N         &as LS(M) M   &as LS(COMMA) COMMA   &as LS(PERIOD) PERIOD  &as LS(SLASH) SLASH  &kp ENTER
-           &kp LCTRL  &kp LGUI  &kp LEFT_ALT  &mo 1   &kp SPACE             &kp SPACE     &mo 2   &kp DELETE  &as LS(MINUS) MINUS   &as LS(EQUAL) EQUAL
+&kp ESC &as LS(N1) N1 &as LS(N2) N2 &as LS(N3) N3 &as LS(N4) N4 &as LS(N5) N5 &as LS(N6) N6 &as LS(N7) N7 &as LS(N8) N8 &as LS(N9) N9 &as LS(N0) N0 &kp BACKSPACE
+&kp LG(SPACE) &as LS(Q) Q &as LS(W) W &as LS(E) E &as LS(R) R &as LS(T) T &mkp RCLK &as LS(Y) Y &as LS(U) U &as LS(I) I &as LS(O) O &as LS(P) P &as LS(BSLH) BSLH
+&kp LC(Z) &as LS(A) A &as LS(S) S &as LS(D) D &as LS(F) F &as LS(G) G &mkp MCLK &as LS(H) H &as LS(J) J &as LS(K) K &as LS(L) L &as LS(SEMI) SEMI &as LS(APOS) APOS
+&kp PSCRN &as LS(Z) Z &as LS(X) X &as LS(C) C &as LS(V) V &as LS(B) B &mkp LCLK &as LS(N) N &as LS(M) M &as LS(COMMA) COMMA &as LS(PERIOD) PERIOD &as LS(SLASH) SLASH &kp ENTER
+&mt RSFT DELETE &mt RALT F24 &mt LEFT_ALT F23 &mt LCTRL SPACE &mt LSHFT TAB &kp ENTER &lt 2 BACKSPACE &kp DELETE &as LS(MINUS) MINUS &as LS(EQUAL) EQUAL
             >;
 
             label = "BASE";
@@ -97,11 +97,11 @@
 
         layer_1 {
             bindings = <
-&as LS(GRAVE) GRAVE  &kp F1  &kp F2                &kp F3               &kp F4           &kp F5          &kp F6  &kp F7            &kp F8             &kp F9          &kp F10          &kp F11
-&kp F11    &trans  &kp C_PLAY_PAUSE      &kp C_VOL_DN         &kp C_VOLUME_UP  &trans  &trans  &trans  &as LS(LEFT_BRACKET) LEFT_BRACKET  &as LS(RIGHT_BRACKET) RIGHT_BRACKET  &kp LEFT_BRACE  &kp RIGHT_BRACE  &kp PIPE
-&kp F12    &trans  &kp C_AL_MY_COMPUTER  &kp C_AL_CALCULATOR  &trans           &trans  &trans  &trans  &kp PAGE_UP       &kp PAGE_DOWN      &kp HOME        &kp END          &kp INSERT
-&trans     &trans  &trans                &trans               &trans           &trans  &trans  &trans  &trans            &trans             &trans          &trans           &trans
-           &trans  &trans                &trans               &trans           &trans          &trans  &trans            &trans             &trans          &trans
+&as LS(GRAVE) GRAVE &kp F1 &kp F2 &kp F3 &kp F4 &kp F5 &kp F6 &kp F7 &kp F8 &kp F9 &kp F10 &kp F11
+&kp F11 &trans &kp C_PP &kp M_VOLD &kp M_VOLU &trans &trans &trans &as LS(LEFT_BRACKET) LEFT_BRACKET &as LS(RIGHT_BRACKET) RIGHT_BRACKET &kp LS(LEFT_BRACKET) &kp LS(RIGHT_BRACKET) &kp LS(BSLH)
+&kp F12 &trans &kp C_AL_MY_COMPUTER &kp C_AL_CALC &trans &trans &trans &trans &kp PAGE_UP &kp PAGE_DOWN &kp HOME &kp END &kp INSERT
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
             >;
 
             sensor-bindings = <&rsr_vol &rsr_trans>;
@@ -109,11 +109,11 @@
 
         layer_2 {
             bindings = <
-&kp TILDE  &kp F1  &kp F2  &kp F3  &kp F4  &kp F5          &trans        &trans        &trans        &trans        &trans          &kp F12
-&trans     &trans  &trans  &trans  &trans  &trans  &trans  &trans        &trans        &kp UP_ARROW  &trans        &trans          &trans
-&trans     &trans  &trans  &trans  &trans  &trans  &trans  &trans        &kp LEFT      &kp DOWN      &kp RIGHT     &out OUT_USB    &out OUT_BLE
-&trans     &trans  &trans  &trans  &trans  &trans  &trans  &bt BT_SEL 0  &bt BT_SEL 1  &bt BT_SEL 2  &bt BT_SEL 3  &bt BT_SEL 4    &trans
-           &trans  &trans  &trans  &trans  &trans          &trans        &trans        &trans        &bt BT_CLR    &bt BT_CLR_ALL
+&kp LS(GRAVE) &kp F1 &kp F2 &kp F3 &kp F4 &kp F5 &trans &trans &trans &trans &trans &kp F12
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &kp UP_ARROW &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &kp LEFT_ARROW &kp DOWN_ARROW &kp RIGHT_ARROW &out OUT_USB &out OUT_BLE
+&trans &trans &trans &trans &trans &trans &trans &bt BT_SEL 0 &bt BT_SEL 1 &bt BT_SEL 2 &bt BT_SEL 3 &bt BT_SEL 4 &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &bt BT_CLR 0 &bt BT_CLR_ALL 0
             >;
 
             sensor-bindings = <&rsr_vol &rsr_trans>;
@@ -121,11 +121,11 @@
 
         layer_3 {
             bindings = <
-&trans  &trans  &trans  &trans  &trans  &trans          &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-        &trans  &trans  &trans  &trans  &trans          &trans  &trans  &trans  &trans  &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
             >;
 
             sensor-bindings = <&rsr_vol &rsr_trans>;
@@ -133,11 +133,11 @@
 
         layer_4 {
             bindings = <
-&trans  &trans  &trans  &trans  &trans  &trans          &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-        &trans  &trans  &trans  &trans  &trans          &trans  &trans  &trans  &trans  &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
             >;
 
             sensor-bindings = <&rsr_vol &rsr_trans>;
@@ -145,11 +145,11 @@
 
         layer_5 {
             bindings = <
-&trans  &trans  &trans  &trans  &trans  &trans          &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-        &trans  &trans  &trans  &trans  &trans          &trans  &trans  &trans  &trans  &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
             >;
 
             sensor-bindings = <&rsr_vol &rsr_trans>;
@@ -157,11 +157,11 @@
 
         layer_6 {
             bindings = <
-&trans  &trans  &trans  &trans  &trans  &trans          &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-        &trans  &trans  &trans  &trans  &trans          &trans  &trans  &trans  &trans  &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
             >;
 
             sensor-bindings = <&rsr_vol &rsr_trans>;
@@ -169,11 +169,11 @@
 
         layer_7 {
             bindings = <
-&trans  &trans  &trans  &trans  &trans  &trans           &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &mt A B  &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans   &trans  &trans  &trans  &trans  &trans  &trans  &trans
-&trans  &trans  &trans  &trans  &trans  &trans   &trans  &trans  &trans  &trans  &trans  &trans  &trans
-        &trans  &trans  &trans  &trans  &trans           &trans  &trans  &trans  &trans  &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &mt A B &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
+&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans
             >;
 
             sensor-bindings = <&rsr_vol &rsr_trans>;
