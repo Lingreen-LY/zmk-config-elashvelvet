@@ -106,6 +106,21 @@ python tools\bridge.py --watch todo.txt # 把文件前三行推到右屏
 
 `--dry-run` 不需要键盘，也不装 hidapi，只打印帧。
 
+## 踩过的坑（改这个模块前先看）
+
+1. **shield 的 `.overlay` 会过 C 预处理器**：注释必须用 `//` 或 `/* */`，写 `#` 会被当成预处理指令，dtc 报
+   `parse error: expected '/' or label reference (&foo)`。
+2. **模块里的 C 文件拿不到 ZMK 的 include**：ZMK 只做了 `target_include_directories(app PRIVATE include)`，
+   外部 library 不继承。必须 `zephyr_library_include_directories(${CMAKE_SOURCE_DIR}/include)`。
+3. **`zmk_display_status_screen()` 会撞车**：`nice_view` shield 自带一个竖排状态屏，
+   只要 `CONFIG_NICE_VIEW_WIDGET_STATUS` 开着就会和本模块重复定义 → 必须设成 `n`。
+4. **peripheral 上没有 keymap / hid / 层事件**：`app/CMakeLists.txt` 里那一大块全在
+   `if ((NOT CONFIG_ZMK_SPLIT) OR CONFIG_ZMK_SPLIT_ROLE_CENTRAL)` 内。左半代码里
+   不能引用 `zmk_keymap_highest_layer_active()`、`zmk_hid_get_explicit_mods()`、`zmk_wpm_get_state()`，
+   也不能订阅 `zmk_layer_state_changed` 等事件，否则链接期报 undefined reference。
+   同理 `CONFIG_ZMK_WPM` 只能在 `velvet_right.conf` 里开（左半开了会连带 wpm.c 引 keycode 事件而挂）。
+5. **LVGL label 要显式开**：`CONFIG_LV_USE_LABEL=y`，否则 `lv_label_create/set_text` 未定义。
+
 ## 已知限制 / 调参
 
 - **左半自己的充电检测不到**：peripheral 没有启用 USB 设备栈，`zmk_usb_is_powered()`
