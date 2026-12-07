@@ -1,12 +1,17 @@
 /*
  * split_view - Velvet46 双屏自定义状态屏
  *
- * 中央（右半）：
+ * 中央（右半，CONFIG_ZMK_SPLIT_ROLE_CENTRAL=y）：
  *   - 右屏整块是"终端"：3 行 x 15 字符，内容由电脑通过 raw HID 推过来
- *   - 把 状态（层/修饰/WPM/电量）+ 文本 通过 ZMK_SPLIT_RELAY_EVENT 推给左半
+ *   - 层 / 修饰键 / WPM / 电量 都从这里产生，并通过 ZMK_SPLIT_RELAY_EVENT 推给左半
+ *
  * 外围（左半）：
- *   - 上 2/3 两个固定块：两个电量数字（充电带 +）、层名 + 智能行（修饰键或 WPM）
- *   - 下 1/3 一行动态文字（来自中央的 relay）
+ *   - 上 2/3：两个电量数字（充电带 +）、层名 + 智能行（修饰键或 WPM）
+ *   - 下 1/3：一行动态文字
+ *
+ * 重要：ZMK 在 peripheral 上不编译 keymap/hid/层事件那套代码
+ * （app/CMakeLists.txt 里整块都在 `if ((NOT ZMK_SPLIT) OR ZMK_SPLIT_ROLE_CENTRAL)` 内），
+ * 所以本文件里所有 zmk_keymap_* / zmk_hid_* / wpm / layer 事件都只能在中央侧引用。
  *
  * SPDX-License-Identifier: MIT
  */
@@ -23,15 +28,18 @@ LOG_MODULE_REGISTER(split_view, CONFIG_ZMK_LOG_LEVEL);
 #include <zmk/display/status_screen.h>
 #include <zmk/event_manager.h>
 #include <zmk/battery.h>
+#include <zmk/events/battery_state_changed.h>
+
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 #include <zmk/hid.h>
 #include <zmk/keymap.h>
 #include <zmk/keys.h>
 #include <dt-bindings/zmk/modifiers.h>
 #include <zmk/wpm.h>
-#include <zmk/events/battery_state_changed.h>
 #include <zmk/events/layer_state_changed.h>
 #include <zmk/events/modifiers_state_changed.h>
 #include <zmk/events/wpm_state_changed.h>
+#endif
 
 #if IS_ENABLED(CONFIG_USB_DEVICE_STACK)
 #include <zmk/usb.h>
@@ -70,6 +78,7 @@ ZMK_EVENT_IMPL(split_view_state);
 static struct split_view_state g_state;
 static uint8_t self_batt;
 static bool self_charging;
+
 #if !IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 static int64_t last_relay_ms;
 #endif
@@ -120,23 +129,6 @@ static const char *layer_name(uint8_t idx) {
     return "?";
 }
 
-static uint8_t mods_to_bits(zmk_mod_flags_t m) {
-    uint8_t out = 0;
-    if (m & (MOD_LCTL | MOD_RCTL)) {
-        out |= SV_MOD_CTRL;
-    }
-    if (m & (MOD_LSFT | MOD_RSFT)) {
-        out |= SV_MOD_SHIFT;
-    }
-    if (m & (MOD_LALT | MOD_RALT)) {
-        out |= SV_MOD_ALT;
-    }
-    if (m & (MOD_LGUI | MOD_RGUI)) {
-        out |= SV_MOD_GUI;
-    }
-    return out;
-}
-
 static void mods_text(uint8_t bits, char *out, size_t n) {
     static const struct {
         uint8_t bit;
@@ -171,6 +163,25 @@ static void copy_text(char *dst, size_t dstsz, const uint8_t *src, size_t n) {
         dst[i] = '\0';
     }
 }
+
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+static uint8_t mods_to_bits(zmk_mod_flags_t m) {
+    uint8_t out = 0;
+    if (m & (MOD_LCTL | MOD_RCTL)) {
+        out |= SV_MOD_CTRL;
+    }
+    if (m & (MOD_LSFT | MOD_RSFT)) {
+        out |= SV_MOD_SHIFT;
+    }
+    if (m & (MOD_LALT | MOD_RALT)) {
+        out |= SV_MOD_ALT;
+    }
+    if (m & (MOD_LGUI | MOD_RGUI)) {
+        out |= SV_MOD_GUI;
+    }
+    return out;
+}
+#endif
 
 /* ---------------- 渲染 ---------------- */
 static void sv_render(void) {
@@ -272,7 +283,7 @@ ZMK_LISTENER(sv_relay_in, sv_relay_in_cb);
 ZMK_SUBSCRIPTION(sv_relay_in, split_view_state);
 #endif
 
-/* ---------------- 电脑推过来的文本（raw HID） ---------------- */
+/* ---------------- 电脑推过来的文本（raw HID，只有中央有） ---------------- */
 #if IS_ENABLED(CONFIG_RAW_HID)
 static void sv_apply_hid(const uint8_t *d, uint8_t len) {
     uint8_t cmd = d[0];
@@ -331,7 +342,7 @@ ZMK_LISTENER(sv_raw_hid, sv_raw_hid_cb);
 ZMK_SUBSCRIPTION(sv_raw_hid, raw_hid_received_event);
 #endif /* CONFIG_RAW_HID */
 
-/* ---------------- 键盘自身的事件 ---------------- */
+/* ---------------- 电量（两边都有） ---------------- */
 static int sv_battery_cb(const zmk_event_t *eh) {
     const struct zmk_battery_state_changed *ev = as_zmk_battery_state_changed(eh);
 
@@ -353,13 +364,16 @@ static int sv_battery_cb(const zmk_event_t *eh) {
 ZMK_LISTENER(sv_battery, sv_battery_cb);
 ZMK_SUBSCRIPTION(sv_battery, zmk_battery_state_changed);
 
+/* ---------------- 中央专有：层 / 修饰键 / WPM / USB ---------------- */
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
+
 static int sv_layer_cb(const zmk_event_t *eh) {
     st_lock();
     g_state.layer = (uint8_t)zmk_keymap_highest_layer_active();
     st_unlock();
 
     sv_schedule();
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) && IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
     sv_relay_soon();
 #endif
     return ZMK_EV_EVENT_BUBBLE;
@@ -369,14 +383,12 @@ ZMK_LISTENER(sv_layer, sv_layer_cb);
 ZMK_SUBSCRIPTION(sv_layer, zmk_layer_state_changed);
 
 static int sv_mods_cb(const zmk_event_t *eh) {
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     st_lock();
     g_state.mods = mods_to_bits(zmk_hid_get_explicit_mods());
     st_unlock();
-#endif
 
     sv_schedule();
-#if IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL) && IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
+#if IS_ENABLED(CONFIG_ZMK_SPLIT_RELAY_EVENT)
     sv_relay_soon();
 #endif
     return ZMK_EV_EVENT_BUBBLE;
@@ -400,7 +412,9 @@ static int sv_wpm_cb(const zmk_event_t *eh) {
 ZMK_LISTENER(sv_wpm, sv_wpm_cb);
 ZMK_SUBSCRIPTION(sv_wpm, zmk_wpm_state_changed);
 
-#if IS_ENABLED(CONFIG_USB_DEVICE_STACK)
+#endif /* CONFIG_ZMK_SPLIT_ROLE_CENTRAL */
+
+#if IS_ENABLED(CONFIG_USB_DEVICE_STACK) && IS_ENABLED(CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
 static int sv_usb_cb(const zmk_event_t *eh) {
     self_charging = zmk_usb_is_powered();
 
