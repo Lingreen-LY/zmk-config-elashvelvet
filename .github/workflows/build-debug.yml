@@ -15,21 +15,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: West Init
-        run: west init -l config
-
-      - name: West Update
-        run: west update --fetch-opt=--filter=tree:0
-
-      - name: West Zephyr export
-        run: west zephyr-export
+      # 和官方 reusable workflow 一样：把 config 拷到独立目录做 west 工作区，
+      # 避免 west 在仓库根目录里生成 zephyr/ 触发 Kconfig 递归 source。
+      - name: Prepare workspace
+        run: |
+          mkdir -p /tmp/zmk-ws/config
+          cp -R config/* /tmp/zmk-ws/config/
+          cd /tmp/zmk-ws
+          west init -l config
+          west update --fetch-opt=--filter=tree:0
+          west zephyr-export
 
       - name: Build right half (with ELF)
         run: |
+          cd /tmp/zmk-ws
           west build -s zmk/app -d build -b nice_nano//zmk -S studio-rpc-usb-uart -- \
             -DSHIELD="velvet_right nice_view" \
-            -DZMK_CONFIG=$PWD/config \
-            -DZMK_EXTRA_MODULES=$PWD \
+            -DZMK_CONFIG=/tmp/zmk-ws/config \
+            -DZMK_EXTRA_MODULES=$GITHUB_WORKSPACE \
             -DCONFIG_ZMK_STUDIO=y \
             -DCONFIG_ZMK_STUDIO_LOCKING=n
 
@@ -38,7 +41,7 @@ jobs:
         with:
           name: debug-elf
           path: |
-            build/zephyr/zmk.elf
-            build/zephyr/zmk.uf2
-            build/zephyr/zmk.map
-            build/zephyr/.config
+            /tmp/zmk-ws/build/zephyr/zmk.elf
+            /tmp/zmk-ws/build/zephyr/zmk.uf2
+            /tmp/zmk-ws/build/zephyr/zmk.map
+            /tmp/zmk-ws/build/zephyr/.config
