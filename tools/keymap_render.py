@@ -52,6 +52,9 @@ BEHAVIOR_TOKENS = {
 }
 
 BT_CONST = {0: "BT_CLR", 1: "BT_NXT", 2: "BT_PRV", 3: "BT_SEL", 4: "BT_CLR_ALL", 5: "BT_DISC"}
+# bt.h 里 BT_CLR/BT_NXT/BT_PRV/BT_CLR_ALL 本身就带一个 0（`#define BT_PRV BT_PRV_CMD 0`），
+# 所以这些写成 `&bt BT_PRV`，不能再跟索引；只有 BT_SEL / BT_DISC 需要索引。
+BT_NO_INDEX = {0, 1, 2, 4}
 OUT_CONST = {0: "OUT_TOG", 1: "OUT_USB", 2: "OUT_BLE", 3: "OUT_NONE"}
 MOUSE_BTN = {0x01: "LCLK", 0x02: "RCLK", 0x04: "MCLK", 0x08: "MB4", 0x10: "MB5"}
 
@@ -176,7 +179,8 @@ def render_binding(behavior: str, p1: int, p2: int, names: dict[int, str]) -> st
     if tok == "mt":
         return f"&mt {render_keycode(p1, names)} {render_keycode(p2, names)}"
     if tok == "bt":
-        return f"&bt {BT_CONST.get(p1, str(p1))} {p2}"
+        name = BT_CONST.get(p1, str(p1))
+        return f"&bt {name}" if p1 in BT_NO_INDEX else f"&bt {name} {p2}"
     if tok == "out":
         return f"&out {OUT_CONST.get(p1, str(p1))}"
     if tok == "mkp":
