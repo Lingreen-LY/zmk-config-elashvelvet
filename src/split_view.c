@@ -555,12 +555,12 @@ static void sv_build_ui(lv_obj_t *parent) {
     l_tag_l = add_label(parent, &lv_font_montserrat_10, TAG_L_X, 12);
     lv_label_set_text(l_tag_l, "L");
 
-    l_batt_l = add_label(parent, &lv_font_montserrat_22, BATT_L_X, 1);
+    l_batt_l = add_label(parent, &lv_font_montserrat_18, BATT_L_X, 1);
 
     l_tag_r = add_label(parent, &lv_font_montserrat_10, TAG_R_X, 12);
     lv_label_set_text(l_tag_r, "R");
 
-    l_batt_r = add_label(parent, &lv_font_montserrat_22, BATT_R_X, 1);
+    l_batt_r = add_label(parent, &lv_font_montserrat_18, BATT_R_X, 1);
 
     l_conn = add_label(parent, &lv_font_montserrat_10, 0, 8);
     lv_obj_align(l_conn, LV_ALIGN_TOP_RIGHT, -4, 8);
