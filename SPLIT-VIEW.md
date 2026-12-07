@@ -4,48 +4,68 @@
 
 ```
 ┌──────────── LEFT（peripheral，无 USB 栈）────────────┐   ┌──────── RIGHT（central）────────┐
-│  87           64                    LINK            │   │  now playing                    │
+│  L 87        R 64                  USB              │   │  now playing                    │
 │  ──────────────────────────────────────────────     │   │  Weird Fishes                   │
-│  LOWER                            SHIFT             │   │  Radiohead                      │
+│  L2                              SHIFT              │   │  Radiohead                      │
 │  ──────────────────────────────────────────────     │   │                                 │
 │  > build #431                                      │   │                                 │
 └─────────────────────────────────────────────────────┘   └─────────────────────────────────┘
-   上 2/3：两个电量数字（充电带 +）+ 层名 / 智能行            整块 3 行 x 15 字符
-   下 1/3：一行动态文字（来自电脑，经 central 转发）
 ```
 
 - **右（central）**：raw HID 收电脑推来的文本，直接显示；同时把状态 + 文本用
   `ZMK_SPLIT_RELAY_EVENT` 转发给左半（每 3 秒心跳一次）。
-- **左（peripheral）**：显示自己电量 + 右半电量、当前层、修饰键或 WPM、底部一行文字。
+- **左（peripheral）**：显示 L/R 两个电量、host 连接方式、层号、修饰键、底部一行文字。
+
+## 左屏元素（160 x 68）
+
+| 元素 | 位置 | 含义 |
+| --- | --- | --- |
+| `L 87` | (2,12) `L` + (12,1) 数字，Montserrat 22 | 左半自己的电量；插着 USB 时改成 `CHG` |
+| `R 64` | (60,12) `R` + (70,1) 数字 | 右半（central）的电量；充电时 `CHG` |
+| `USB` / `BT0..BT4` / `--` | 右上 (−4,8)，Montserrat 10 | **键盘当前连到哪台主机**（central 的 endpoint） |
+| 层号 `L0..L7` | (4,27)，Montserrat 18 | 当前最高激活层（0 起） |
+| `SHIFT` / … / `NO LINK` | 右上 (−4,32)，Montserrat 10 | 显式修饰键；relay 断了显示 `NO LINK` |
+| 动态行 | (4,48)，Montserrat 14 | 电脑推的第 3 行 |
+| 分隔线 | y=25 / y=45 | 纯视觉分区 |
+
+说明：
+
+- **电量不是“电量计”**。nice_nano 用 `zmk,battery-nrf-vddh` 量 VDDH 供电轨，插 USB 时
+  VDDH 被顶到 ~4.6–4.8V，`lithium_ion_mv_to_pct()` 会直接给 100%。所以固件在 USB
+  供电期间**丢弃电池采样**，改显示 `CHG`；拔掉后显示充电前最后一个可信值，等下一次采样刷新。
+- **`USB` / `BTn` 是 host 连接方式，不是“USB 插没插”**。它的来源是
+  `zmk_endpoint_get_selected()`：USB 真的枚举成 HID 才是 `USB`，否则显示当前 BLE profile；
+  没连主机显示 `--`。`BTn` 的编号和 keymap 里的 `BT_SEL n` 一致。
+- **`NO LINK`** 表示左半超过 10s 没收到 relay（右半关机 / 无线断开）。左屏所有 relay 数据
+  这时都是陈旧的，所以用 `NO LINK` 顶掉修饰键那一格。
+
+## 刷新策略
+
+这块屏是 1-bit Memory LCD，静态画面几乎不耗电，耗电的是“重画”。所以：
+
+1. **所有 label 走 `label_set()`**：先 `lv_label_get_text()` + `strcmp`，只有文本真的变了才
+   调 `lv_label_set_text()`。LVGL 的 `set_text()` 内部是无条件 `lv_obj_invalidate()`，
+   不做这个比较的话，3 秒心跳和重复文本都会把整屏标脏重画。
+2. **事件驱动 + 两档兜底**：
+   - 层 / 修饰键 / 电量 / host 连接方式 / 电脑文本 → 事件触发，120ms 去抖后 relay；
+   - 左半每 **2s** 轮询一次：检查 VBUS（插拔 USB）和 relay 超时（翻 `NO LINK`）；
+   - 中央每 **3s** 心跳一次，只为了让左半知道链路还活着。
+3. **LVGL 节拍 100ms**（`CONFIG_ZMK_DISPLAY_TICK_PERIOD_MS=100`，默认是 10ms/100Hz）。
+   界面没有动画，最多多 100ms 延迟，空转唤醒次数除以 10。
+4. **VCOM 的 33ms 是驱动的事**（`serial-vcom-interval`），面板硬需求，不要动。
 
 ## 文件
 
 | 文件 | 作用 |
 | --- | --- |
-| `src/split_view.c` | 全部逻辑（widget + relay + raw HID + 状态） |
+| `src/split_view.c` | 全部逻辑（widget + relay + raw HID + 状态 + 轮询） |
 | `src/split_view_event.h` | relay 用的状态结构（≤240 字节） |
 | `src/Kconfig` | `CONFIG_SPLIT_VIEW` |
 | `CMakeLists.txt` / `Kconfig` | 把仓库变成 Zephyr 模块（`build.cmake` / `build.kconfig`） |
 | `boards/shields/split_view/` | shield 定义（Kconfig.shield / overlay / zmk.yml） |
-| `config/velvet.conf` | 显示相关的所有 Kconfig（CUSTOM 屏、字体、RAW_HID 帧长） |
+| `config/velvet.conf` | 显示相关的所有 Kconfig（CUSTOM 屏、字体、节拍、RAW_HID） |
 | `build.yaml` | 两个半边的构建矩阵（右半多了 `raw_hid_adapter`） |
 | `tools/bridge.py` | 电脑侧网关 |
-
-## 界面规格（160 x 68）
-
-| 元素 | 字体 | 位置 |
-| --- | --- | --- |
-| 左：自己的电量 | Montserrat 22 | (6, 1) |
-| 左：右半电量 | Montserrat 22 | (62, 1) |
-| 左：链路状态 `LINK` / `--` | Montserrat 10 | 右上角 |
-| 左：层名 | Montserrat 18 | (4, 27) |
-| 左：修饰键 / WPM | Montserrat 10 | 右上 (y=32) |
-| 左：动态行 | Montserrat 14 | (4, 48) |
-| 左：两条分隔线 | 1px | y=25 / y=45 |
-| 右：三行文本 | Montserrat 18 | (4, 2) / (4, 24) / (4, 46) |
-
-Montserrat 18 下 **一行大约只放得下 15 个 ASCII 字符**，这是 160px 宽度的硬限制。
-想多放字就把 `SV_COLS` 和字体一起改（比如 14px / 18 字符）。
 
 ## 协议（raw HID，64 字节一帧）
 
@@ -55,7 +75,7 @@ Montserrat 18 下 **一行大约只放得下 15 个 ASCII 字符**，这是 160p
 | `02` + 行号 + 15 字节 | 17 | 右屏单行更新（行号 0–2） |
 | `03` + 18 字节 | 19 | 左屏底部那一行 |
 
-字符串按 ASCII，长度不足补空格，超长截断。
+字符串按 ASCII，长度不足补空格，超长截断。relay 的内部结构对电脑不可见。
 
 ## 编译
 
@@ -115,20 +135,23 @@ python tools\bridge.py --watch todo.txt # 把文件前三行推到右屏
 3. **`zmk_display_status_screen()` 会撞车**：`nice_view` shield 自带一个竖排状态屏，
    只要 `CONFIG_NICE_VIEW_WIDGET_STATUS` 开着就会和本模块重复定义 → 必须设成 `n`。
 4. **peripheral 上没有 keymap / hid / 层事件**：`app/CMakeLists.txt` 里那一大块全在
-   `if ((NOT CONFIG_ZMK_SPLIT) OR CONFIG_ZMK_SPLIT_ROLE_CENTRAL)` 内。左半代码里
-   不能引用 `zmk_keymap_highest_layer_active()`、`zmk_hid_get_explicit_mods()`、`zmk_wpm_get_state()`，
-   也不能订阅 `zmk_layer_state_changed` 等事件，否则链接期报 undefined reference。
-   同理 `CONFIG_ZMK_WPM` 只能在 `velvet_right.conf` 里开（左半开了会连带 wpm.c 引 keycode 事件而挂）。
+   `if ((NOT ZMK_SPLIT) OR ZMK_SPLIT_ROLE_CENTRAL)` 内。左半代码里
+   不能引用 `zmk_keymap_highest_layer_active()`、`zmk_hid_get_explicit_mods()`、
+   `zmk_endpoint_get_selected()`，也不能订阅 `zmk_layer_state_changed` / `zmk_endpoint_changed` 等事件，
+   否则链接期报 undefined reference。同理 `CONFIG_ZMK_WPM` 只能写在 central 的 conf 里
+   （左半开了会连带 wpm.c 引用 keycode 事件而挂）。
 5. **LVGL label 要显式开**：`CONFIG_LV_USE_LABEL=y`，否则 `lv_label_create/set_text` 未定义。
+6. **`lv_label_set_text()` 是无条件 invalidate**：不要在事件回调里无脑把所有 label 重设一遍，
+   用 `label_set()` 先比较，否则心跳/重复文本会一直重画。
 
-## 已知限制 / 调参
+## 已知限制
 
-- **左半自己的充电检测不到**：peripheral 没有启用 USB 设备栈，`zmk_usb_is_powered()`
-  恒为 false，所以左边那个数字永远不会带 `+`。右半（central）会。
-- **左半的层名/修饰键/WPM 靠 relay**：链路断了会停在最后一帧（`LINK` 变 `--`）。
+- **插着 USB 时电量显示 `CHG`**：VDDH 被 USB 顶高，百分比没有参考价值；想看真实电量要拔线。
+- **左半的 USB 检测靠 nRF 的 VBUS 位**（`nrf_power_usbregstatus_vbusdet_get`），不启用 USB 协议栈，
+  所以左半不会被电脑认成第二个键盘。
+- **左半的层号 / 修饰键 / host 连接方式都靠 relay**：链路断了会停在最后一帧并显示 `NO LINK`。
 - **BLE 下 raw HID 也能用**，但要重新配对，而且主机侧要能写 BLE HID output report；
   Windows 上比 USB 折腾，建议先 USB 跑通。
-- **层名表写死在 `layer_name()`**：改键位层顺序时一起改。
 - **字号想换**：改 `config/velvet.conf` 里的 `CONFIG_LV_FONT_MONTSERRAT_*` 和
-  `split_view.c` 里的 `&lv_font_montserrat_18`，同时注意 68px 高度放不放得下。
+  `split_view.c` 里的字号/坐标，同时注意 68px 高度放不放得下。
 - **内存**：`CONFIG_LV_Z_MEM_POOL_SIZE=8192` 已经比默认大，如果加动画之类的东西记得再加。

@@ -22,9 +22,10 @@
 struct split_view_state {
     uint8_t layer;           /* 当前层编号（中央） */
     uint8_t mods;            /* SV_MOD_* 位掩码（中央） */
-    uint8_t wpm;             /* 打字速度（中央） */
     uint8_t batt_central;    /* 中央电量（外围把它当"另一半"显示） */
     uint8_t charging_central;
+    uint8_t batt_valid;      /* batt_central 是否已经是一个有效采样 */
+    char conn[8];            /* host 连接方式：USB / BT0..BT4 / --（中央） */
     char lines[SV_ROWS][SV_COLS + 1];
     char short_line[SV_SHORT + 1];
 };
